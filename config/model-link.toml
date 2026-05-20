@@ -1,0 +1,16 @@
+# model-link settings: one key = value per line
+
+# directory that holds the stable link
+cache_root = "~/.cache/model-link"
+
+# name of the symlink inside cache_root
+link_name = "current"
+
+# file that must exist in the model directory before linking
+require_marker = ".complete"
+
+# subdirectories skipped when scanning a model directory
+ignore = [".tmp", ".partial"]
+
+# checksum manifest name, parsed but not verified yet
+checksum_file = "SHA256SUMS"
