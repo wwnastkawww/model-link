@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SELF_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+ROOT_DIR=$(cd -- "$SELF_DIR/.." && pwd)
+# shellcheck source=../lib/config.sh
+. "$ROOT_DIR/lib/config.sh"
+
+PROG=model-link
+CONFIG_FILE=${MODEL_LINK_CONFIG:-$ROOT_DIR/config/model-link.toml}
+DRY_RUN=0
+VERBOSE=0
+
+usage() {
+  cat <<'USAGE'
+usage: model-link <command> [options] <source-dir>
+
+commands:
+  link <dir>    point the cache link at <dir>
+  check <dir>   verify the cache link and its markers
+  show          print the resolved config values
+
+options:
+  -c, --config <file>   config file (default: config/model-link.toml)
+  -n, --dry-run         print the plan, change nothing
+  -v, --verbose         log each step to stderr
+  -h, --help            this text
+USAGE
+}
+
+log() {
+  if [ "$VERBOSE" -eq 1 ]; then
+    printf '%s: %s\n' "$PROG" "$*" >&2
+  fi
+}
+
+die() {
+  printf '%s: %s\n' "$PROG" "$*" >&2
+  exit 2
+}
+
+cache_root() {
+  config_expand_home "$(config_get cache_root "$HOME/.cache/model-link")"
+}
+
+link_target() {
+  printf '%s/%s' "$(cache_root)" "$(config_get link_name current)"
+}
+
+cmd_link() {
+  local source=${1-} marker target
+  [ -n "$source" ] || die "link needs a source directory"
+  [ -d "$source" ] || die "not a directory: $source"
+  marker=$(config_get require_marker "")
+  if [ -n "$marker" ] && [ ! -e "$source/$marker" ]; then
+    die "missing marker $marker under $source"
+  fi
+  target=$(link_target)
+  if [ -L "$target" ] && [ "$(readlink -- "$target")" = "$source" ]; then
+    log "already linked"
+    printf '%s\n' "$target"
+    return 0
+  fi
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf 'would link %s -> %s\n' "$target" "$source"
+    return 0
+  fi
+  if [ -e "$target" ] && [ ! -L "$target" ]; then
+    die "refusing to replace a real path: $target"
+  fi
+  mkdir -p -- "$(dirname -- "$target")"
+  ln -sfn -- "$source" "$target"
+  log "linked $target"
+  printf '%s\n' "$target"
+}
+
+cmd_check() {
+  local source=${1-} marker target resolved
+  [ -n "$source" ] || die "check needs a source directory"
+  target=$(link_target)
+  if [ ! -L "$target" ]; then
+    printf 'check: %s is not a symlink\n' "$target" >&2
+    return 1
+  fi
+  resolved=$(readlink -- "$target")
+  if [ "$resolved" != "$source" ]; then
+    printf 'check: %s points at %s, expected %s\n' "$target" "$resolved" "$source" >&2
+    return 1
+  fi
+  marker=$(config_get require_marker "")
+  if [ -n "$marker" ] && [ ! -e "$source/$marker" ]; then
+    printf 'check: marker %s missing\n' "$marker" >&2
+    return 1
+  fi
+  printf 'check: %s -> %s\n' "$target" "$source"
+}
+
+cmd_show() {
+  printf 'config %s\n' "$CONFIG_FILE"
+  printf 'cache_root %s\n' "$(cache_root)"
+  printf 'link_name %s\n' "$(config_get link_name current)"
+  printf 'require_marker %s\n' "$(config_get require_marker "")"
+  printf 'target %s\n' "$(link_target)"
+}
+
+main() {
+  local command=""
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      -c|--config)
+        [ "$#" -ge 2 ] || die "$1 needs a value"
+        CONFIG_FILE=$2
+        shift 2
+        ;;
+      -n|--dry-run) DRY_RUN=1; shift ;;
+      -v|--verbose) VERBOSE=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      -*) die "unknown option: $1" ;;
+      *)
+        if [ -z "$command" ]; then
+          command=$1
+        else
+          break
+        fi
+        shift
+        ;;
+    esac
+  done
+  [ -n "$command" ] || { usage >&2; exit 2; }
+  config_load "$CONFIG_FILE" || exit 2
+  case $command in
+    link) cmd_link "${1-}" ;;
+    check) cmd_check "${1-}" ;;
+    show) cmd_show ;;
+    *) die "unknown command: $command" ;;
+  esac
+}
+
+main "$@"
