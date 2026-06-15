@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null || printf '.')
+status=0
+
+while IFS= read -r file; do
+  case $file in
+    *.sh|*/model-link|hooks/pre-commit) ;;
+    *) continue ;;
+  esac
+  path="$ROOT/$file"
+  [ -f "$path" ] || continue
+  if ! bash -n "$path" 2>/dev/null; then
+    printf 'pre-commit: syntax error in %s\n' "$file" >&2
+    status=1
+  fi
+done < <(git -C "$ROOT" diff --cached --name-only --diff-filter=ACM 2>/dev/null || true)
+
+if [ "$status" -eq 0 ] && command -v shellcheck >/dev/null 2>&1; then
+  while IFS= read -r file; do
+    case $file in
+      *.sh|*/model-link|hooks/pre-commit) ;;
+      *) continue ;;
+    esac
+    path="$ROOT/$file"
+    [ -f "$path" ] || continue
+    if ! shellcheck -S error "$path"; then
+      status=1
+    fi
+  done < <(git -C "$ROOT" diff --cached --name-only --diff-filter=ACM 2>/dev/null || true)
+fi
+
+if [ "$status" -eq 0 ]; then
+  printf 'pre-commit: shell files look fine\n'
+fi
+exit "$status"
